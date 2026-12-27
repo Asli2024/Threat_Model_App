@@ -1,0 +1,116 @@
+name: Terraform PR
+
+on:
+    workflow_call:
+        inputs:
+            environment:
+                description: GitHub environment to plan against
+                required: true
+                type: string
+
+            terraform_directory:
+                description: Directory containing Terraform configuration
+                required: true
+                type: string
+
+            backend_config:
+                description: Partial backend configuration file
+                required: false
+                type: string
+                default: ""
+
+            tfvars_file:
+                description: Terraform variables file
+                required: true
+                type: string
+
+permissions:
+    contents: read
+    id-token: write
+
+jobs:
+    terraform-pr:
+        name: Terraform PR - ${{ inputs.environment }}
+        runs-on: ubuntu-latest
+
+        environment: ${{ inputs.environment }}
+
+        defaults:
+            run:
+                working-directory: ${{ inputs.terraform_directory }}
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+
+            - name: Validate Branch Name
+              shell: bash
+              run: |
+                  BRANCH="${{ github.head_ref }}"
+
+                  if [[ ! "$BRANCH" =~ ^(feature|fix)/[a-z0-9][a-z0-9-]*$ ]]; then
+                    echo "Invalid branch name: $BRANCH"
+                    echo "Branch must follow one of these formats:"
+                    echo "  feature/<description>"
+                    echo "  fix/<description>"
+                    exit 1
+                  fi
+
+                  echo "Valid branch name: $BRANCH"
+
+            - name: Validate PR Title
+              shell: bash
+              run: |
+                  PR_TITLE="${{ github.event.pull_request.title }}"
+
+                  if [[ ! "$PR_TITLE" =~ ^(feat|fix)(!)?:\ .+ ]]; then
+                    echo "Invalid PR title: $PR_TITLE"
+                    echo "PR title must follow one of these formats:"
+                    echo "  feat: description"
+                    echo "  fix: description"
+                    echo "  feat!: description"
+                    echo "  fix!: description"
+                    exit 1
+                  fi
+
+                  echo "Valid PR title: $PR_TITLE"
+
+            - name: Setup Terraform
+              uses: hashicorp/setup-terraform@v3
+
+            - name: Terraform Format
+              run: terraform fmt -check -recursive
+
+            - name: Configure AWS Credentials
+              uses: aws-actions/configure-aws-credentials@v5
+              with:
+                  role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+                  aws-region: ${{ vars.AWS_REGION }}
+
+            - name: Terraform Init
+              shell: bash
+              run: |
+                  if [ -n "${{ inputs.backend_config }}" ]; then
+                    terraform init \
+                      -backend-config="${{ inputs.backend_config }}" \
+                      -input=false
+                  else
+                    terraform init \
+                      -input=false
+                  fi
+
+            - name: Terraform Validate
+              run: terraform validate
+
+            - name: Setup TFLint
+              uses: terraform-linters/setup-tflint@v4
+
+            - name: TFLint
+              run: tflint --recursive
+
+            - name: Terraform Plan
+              run: |
+                  terraform plan \
+                    -var-file="${{ inputs.tfvars_file }}" \
+                    -input=false \
+                    -no-color

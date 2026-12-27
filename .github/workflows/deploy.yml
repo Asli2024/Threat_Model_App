@@ -1,0 +1,27 @@
+name: Production Release
+
+on:
+    workflow_dispatch:
+
+permissions:
+    contents: write
+    id-token: write
+
+jobs:
+    deploy-production:
+        name: Deploy Production
+
+        uses: your-org/central-workflows/.github/workflows/terraform-deploy.yml@v1
+
+        with:
+            environment: prod
+            terraform_directory: .
+            tfvars_file: prod.tfvars
+
+    release:
+        name: Create Production Release
+
+        needs:
+            - deploy-production
+
+        uses: your-org/central-workflows/.github/workflows/terraform-release.yml@v1

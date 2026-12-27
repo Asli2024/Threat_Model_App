@@ -1,0 +1,95 @@
+name: Terraform Deploy
+
+on:
+    workflow_call:
+        inputs:
+            environment:
+                description: GitHub environment to deploy to
+                required: true
+                type: string
+
+            terraform_directory:
+                description: Directory containing Terraform configuration
+                required: true
+                type: string
+
+            backend_config:
+                description: Partial backend configuration file
+                required: false
+                type: string
+                default: ""
+
+            tfvars_file:
+                description: Terraform variables file
+                required: true
+                type: string
+
+            ref:
+                description: Git ref to deploy
+                required: false
+                type: string
+                default: ""
+
+permissions:
+    contents: read
+    id-token: write
+
+jobs:
+    terraform-deploy:
+        name: Terraform Deploy - ${{ inputs.environment }}
+        runs-on: ubuntu-latest
+
+        environment: ${{ inputs.environment }}
+
+        defaults:
+            run:
+                working-directory: ${{ inputs.terraform_directory }}
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.ref || github.ref }}
+
+            - name: Setup Terraform
+              uses: hashicorp/setup-terraform@v3
+
+            - name: Terraform Format
+              run: terraform fmt -check -recursive
+
+            - name: Configure AWS Credentials
+              uses: aws-actions/configure-aws-credentials@v5
+              with:
+                  role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+                  aws-region: ${{ vars.AWS_REGION }}
+
+            - name: Terraform Init
+              shell: bash
+              run: |
+                  if [ -n "${{ inputs.backend_config }}" ]; then
+                    terraform init \
+                      -backend-config="${{ inputs.backend_config }}" \
+                      -input=false
+                  else
+                    terraform init \
+                      -input=false
+                  fi
+
+            - name: Terraform Validate
+              run: terraform validate
+
+            - name: Setup TFLint
+              uses: terraform-linters/setup-tflint@v4
+
+            - name: TFLint
+              run: tflint --recursive
+
+            - name: Terraform Plan
+              run: |
+                  terraform plan \
+                    -var-file="${{ inputs.tfvars_file }}" \
+                    -out=tfplan \
+                    -input=false
+
+            - name: Terraform Apply
+              run: terraform apply -auto-approve tfplan
